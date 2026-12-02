@@ -206,11 +206,13 @@ class TestTileUpdate:
     def test_omitted_fields_stay_unset(self):
         assert TileUpdate(focus_score=0.5).model_dump(exclude_unset=True) == {"focus_score": 0.5}
 
-    @pytest.mark.parametrize("image", [None, {"protocol": "s3", "bucket": "images", "key": "tile.tif"}])
-    def test_image_is_not_updatable(self, image):
-        """A tile's image changes only through the image routes, so an update that names it is refused."""
+    @pytest.mark.parametrize("image", [None, _tile_image("tile.tif")])
+    def test_image_can_be_updated_or_cleared(self, image):
+        assert TileUpdate(image=image).model_dump(mode="json", exclude_unset=True) == {"image": image}
+
+    def test_invalid_image_is_rejected(self):
         with pytest.raises(ValidationError):
-            TileUpdate(image=image)
+            TileUpdate(image={"bucket": "images", "key": "tile.tif"})
 
     @pytest.mark.parametrize(
         "field",

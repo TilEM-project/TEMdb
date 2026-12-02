@@ -2111,18 +2111,20 @@ async def test_bulk_get_urls_ignores_a_get_body(async_client, test_db_manager, t
 
 
 @pytest.mark.parametrize("bulk", [False, True])
-async def test_tile_update_naming_image_is_refused(async_client, test_acquisition, stored_tile_image, test_tile, bulk):
-    """A tile update cannot clear its image; the tile keeps the stored one."""
+@pytest.mark.parametrize("image", [None, _tile_image("path/to/replacement.tif")])
+async def test_tile_update_image(async_client, test_acquisition, test_tile, bulk, image):
     tile_id = format_tile_id(test_acquisition.montage_id, test_tile.row, test_tile.col, test_tile.retake)
     tiles = f"/api/v2/acquisitions/{test_acquisition.acquisition_id}/tiles"
-    change = {"image": None, "mean_value": 1.0}
+    change = {"image": image, "mean_value": 1.0}
 
     response = await async_client.patch(
         f"{tiles}/bulk" if bulk else f"{tiles}/{tile_id}", json={tile_id: change} if bulk else change
     )
 
-    assert response.status_code == 422, response.text
-    assert (await async_client.get(f"{tiles}/{tile_id}")).json()["image"] == stored_tile_image
+    assert response.status_code == 200, response.text
+    updated = (await async_client.get(f"{tiles}/{tile_id}")).json()
+    assert updated["image"] == image
+    assert updated["mean_value"] == 1.0
 
 
 async def test_bulk_get_urls_look_up_together(
