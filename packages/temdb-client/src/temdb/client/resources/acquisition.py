@@ -21,6 +21,9 @@ from temdb.models import (
     TileResponse,
     TileUpdate,
 )
+from temdb.models import (
+    Page as PageBody,
+)
 
 from .base import BaseResource, Page, accepts_keywords, without_none
 from .image import BufferedImageWriter, ImageReader, ImageWriter, image_request, open_image, put_image
@@ -128,12 +131,25 @@ class AcquisitionResource(BaseResource):
         x_max: float | None = None,
         y_min: float | None = None,
         y_max: float | None = None,
+        tile_ids: builtins.list[str] | None = None,
     ) -> builtins.list[TileResponse] | builtins.list[dict[str, Any]] | Page:
         """An acquisition's tiles in (row, col, retake) order; with fields, each item holds only those fields."""
-        endpoint = f"acquisitions/{acquisition_id}/tiles"
+        endpoint = f"acquisitions/{acquisition_id}/tiles/filtered"
         params = without_none(fields=fields, x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
         model = None if fields else TileResponse
-        return await self._list(endpoint, model, params, cursor=cursor, offset=offset, limit=limit)
+
+        async def fetch_page(cursor: str | None, offset: int | None, limit: int | None) -> Page:
+            query = {**params, **without_none(cursor=cursor, offset=offset, limit=limit)}
+            body = PageBody[model or dict[str, Any]].model_validate(
+                await self._request("POST", endpoint, params=query, json=tile_ids)
+            )
+            return Page(body.items, body.next_cursor, body.total)
+
+        if cursor is not None or offset is not None or limit is not None:
+            return await fetch_page(cursor, offset, limit or 100)
+
+        pages = self._pages(lambda cursor: fetch_page(cursor, None, 100))
+        return [tile async for page in pages for tile in page.items]
 
     async def get_tile(self, acquisition_id: str, tile_id: str) -> TileResponse:
         """Get a specific tile by ID within an acquisition."""
@@ -192,10 +208,17 @@ class AcquisitionResource(BaseResource):
         return TileBulkDeleteResult.model_validate(await self._request("DELETE", endpoint, json=tile_ids))
 
     async def get_all_tiles(
-        self, acquisition_id: str, *, page_limit: int = 1000, **kwargs
+        self,
+        acquisition_id: str,
+        *,
+        page_limit: int = 1000,
+        tile_ids: builtins.list[str] | None = None,
+        **kwargs: Any,
     ) -> builtins.list[TileResponse] | builtins.list[dict[str, Any]]:
         """Every tile of an acquisition, fetched page_limit at a time."""
-        pages = self._pages(lambda cursor: self.get_tiles(acquisition_id, cursor=cursor, limit=page_limit, **kwargs))
+        pages = self._pages(
+            lambda cursor: self.get_tiles(acquisition_id, cursor=cursor, limit=page_limit, tile_ids=tile_ids, **kwargs)
+        )
         return [tile async for page in pages for tile in page.items]
 
     @accepts_keywords(FileObjectRequest)

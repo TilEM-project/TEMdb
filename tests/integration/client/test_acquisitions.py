@@ -215,7 +215,7 @@ async def test_list_with_full_metadata_filters_by_substrate(client, records):
 
 async def test_get_all_tiles_requests_each_page_once(client, transport, records):
     await records.tiles()
-    tiles_request = ("GET", "/api/v2/acquisitions/A1/tiles")
+    tiles_request = ("POST", "/api/v2/acquisitions/A1/tiles/filtered")
     for page_limit, pages in ((100, 1), (3, 4)):
         before = transport.requests.count(tiles_request)
         await client.acquisition.get_all_tiles("A1", page_limit=page_limit)

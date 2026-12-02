@@ -614,6 +614,42 @@ async def get_tiles_from_acquisition(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Retrieve an acquisition's tiles, every retake included, in (row, col, retake) order."""
+    return await get_tiles_from_acquisition_filtered(
+        acquisition_id=acquisition_id,
+        at=at,
+        limit=limit,
+        fields=fields,
+        x_min=x_min,
+        x_max=x_max,
+        y_min=y_min,
+        y_max=y_max,
+        tile_ids=None,
+        session=session,
+    )
+
+
+@acquisition_api.post("/acquisitions/{acquisition_id}/tiles/filtered", response_model=Page[dict[str, Any]])
+async def get_tiles_from_acquisition_filtered(
+    acquisition_id: str,
+    at: Position = Depends(Position),
+    limit: int = Query(100, ge=1, le=1000),
+    fields: list[str] | None = Query(None),
+    x_min: float | None = Query(
+        None, allow_inf_nan=False, description="The min X axis stage coordinate value in nanometers"
+    ),
+    x_max: float | None = Query(
+        None, allow_inf_nan=False, description="The max X axis stage coordinate value in nanometers"
+    ),
+    y_min: float | None = Query(
+        None, allow_inf_nan=False, description="The min Y axis stage coordinate value in nanometers"
+    ),
+    y_max: float | None = Query(
+        None, allow_inf_nan=False, description="The max Y axis stage coordinate value in nanometers"
+    ),
+    tile_ids: list[str] | None = Body(None, description="A list of tile IDs to filter by, or None for all tiles"),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Retrieve an acquisition's tiles, every retake included, in (row, col, retake) order."""
     acquisition = await session.scalars(
         select(AcquisitionSQLModel).where(AcquisitionSQLModel.acquisition_id == acquisition_id)
     )
@@ -635,10 +671,14 @@ async def get_tiles_from_acquisition(
         bbox.append(TileSQLModel.stage_y_nm >= y_min)
     if y_max is not None:
         bbox.append(TileSQLModel.stage_y_nm <= y_max)
+    tile_id_filter = []
+    if tile_ids is not None:
+        tile_id_filter = _where_tiles(acq_obj, tile_ids)
     query = select(TileSQLModel).where(
         TileSQLModel.dataset_id == acq_obj.dataset_id,
         TileSQLModel.run_id == acq_obj.run_id,
         *bbox,
+        *tile_id_filter,
     )
     key = [TileSQLModel.row, TileSQLModel.col, TileSQLModel.retake]
     result = await page(session, query, key=key, at=at, limit=limit)
