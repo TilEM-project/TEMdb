@@ -1995,7 +1995,7 @@
         "type": "object"
       },
       "Contract": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "API and package versions used to verify client-server compatibility.",
         "properties": {
           "api": {
