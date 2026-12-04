@@ -2111,11 +2111,13 @@ async def test_bulk_get_urls_ignores_a_get_body(async_client, test_db_manager, t
 
 
 @pytest.mark.parametrize("bulk", [False, True])
-@pytest.mark.parametrize("image", [None, _tile_image("path/to/replacement.tif")])
-async def test_tile_update_image(async_client, test_acquisition, test_tile, bulk, image):
-    tile_id = format_tile_id(test_acquisition.montage_id, test_tile.row, test_tile.col, test_tile.retake)
-    tiles = f"/api/v2/acquisitions/{test_acquisition.acquisition_id}/tiles"
-    change = {"image": image, "mean_value": 1.0}
+async def test_tile_patch_sets_empty_image(async_client, test_db_manager, test_acquisition, bulk):
+    acquisition_id = test_acquisition.acquisition_id
+    (tile_id,) = await _seed_image_tiles(
+        async_client, acquisition_id, 1, image_is_sql_null=True, test_db_manager=test_db_manager
+    )
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles"
+    change = {"image": _tile_image("/path/to/external.tif"), "mean_value": 1.0}
 
     response = await async_client.patch(
         f"{tiles}/bulk" if bulk else f"{tiles}/{tile_id}", json={tile_id: change} if bulk else change
@@ -2123,8 +2125,70 @@ async def test_tile_update_image(async_client, test_acquisition, test_tile, bulk
 
     assert response.status_code == 200, response.text
     updated = (await async_client.get(f"{tiles}/{tile_id}")).json()
-    assert updated["image"] == image
+    assert updated["image"] == _tile_image("path/to/external.tif")
     assert updated["mean_value"] == 1.0
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_tile_patch_changes_image(async_client, test_acquisition, bulk):
+    acquisition_id = test_acquisition.acquisition_id
+    (tile_id,) = await _seed_image_tiles(async_client, acquisition_id, 1)
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles"
+    change = {"image": _tile_image("path/to/moved.tif")}
+
+    response = await async_client.patch(
+        f"{tiles}/bulk" if bulk else f"{tiles}/{tile_id}", json={tile_id: change} if bulk else change
+    )
+
+    assert response.status_code == 200, response.text
+    assert (await async_client.get(f"{tiles}/{tile_id}")).json()["image"] == change["image"]
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_tile_patch_strips_image_key_slash(async_client, test_acquisition, bulk):
+    acquisition_id = test_acquisition.acquisition_id
+    (tile_id,) = await _seed_image_tiles(async_client, acquisition_id, 1)
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles"
+    current = (await async_client.get(f"{tiles}/{tile_id}")).json()["image"]
+    change = {"image": {**current, "key": f"/{current['key']}"}}
+
+    response = await async_client.patch(
+        f"{tiles}/bulk" if bulk else f"{tiles}/{tile_id}", json={tile_id: change} if bulk else change
+    )
+
+    assert response.status_code == 200, response.text
+    assert (await async_client.get(f"{tiles}/{tile_id}")).json()["image"] == current
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_tile_patch_refuses_image_clear(async_client, test_acquisition, bulk):
+    acquisition_id = test_acquisition.acquisition_id
+    (tile_id,) = await _seed_image_tiles(async_client, acquisition_id, 1)
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles"
+    before = (await async_client.get(f"{tiles}/{tile_id}")).json()
+    change = {"image": None, "mean_value": 1.0}
+
+    response = await async_client.patch(
+        f"{tiles}/bulk" if bulk else f"{tiles}/{tile_id}", json={tile_id: change} if bulk else change
+    )
+
+    assert response.status_code == 422, response.text
+    assert (await async_client.get(f"{tiles}/{tile_id}")).json() == before
+
+
+async def test_tile_bulk_patch_refusal_applies_nothing(async_client, test_acquisition):
+    acquisition_id = test_acquisition.acquisition_id
+    kept, cleared = await _seed_image_tiles(async_client, acquisition_id, 2)
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles"
+    before = (await async_client.get(tiles)).json()["items"]
+
+    response = await async_client.patch(
+        f"{tiles}/bulk",
+        json={kept: {"mean_value": 1.0}, cleared: {"image": None}},
+    )
+
+    assert response.status_code == 422, response.text
+    assert (await async_client.get(tiles)).json()["items"] == before
 
 
 async def test_bulk_get_urls_look_up_together(

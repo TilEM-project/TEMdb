@@ -181,15 +181,15 @@ async def test_update_tile_accepts_kwargs_via_decorator():
     assert out.focus_score == 0.5
 
 
-@pytest.mark.parametrize("image", [None, _tile_payload()["image"]])
-async def test_update_tile_sends_image(image):
+async def test_update_tile_sends_image():
     res, request = _resource()
+    image = _tile_payload()["image"]
     request.return_value = _tile_payload(image=image)
 
     out = await res.update_tile("ACQ001", "M001_r000_c000", image=image)
 
     assert request.await_args.kwargs["json"] == {"image": image}
-    assert (out.image.model_dump(mode="json") if out.image else None) == image
+    assert out.image.model_dump(mode="json") == image
 
 
 @pytest.fixture
