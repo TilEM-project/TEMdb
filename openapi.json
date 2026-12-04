@@ -7509,6 +7509,10 @@
             "description": "Focus score of the tile",
             "title": "Focus Score"
           },
+          "image": {
+            "$ref": "#/components/schemas/FileObject",
+            "description": "The tile image. Delete the image to clear it."
+          },
           "matcher": {
             "anyOf": [
               {

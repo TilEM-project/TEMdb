@@ -198,7 +198,7 @@ class TestTileStatsOptional:
 
 
 class TestTileUpdate:
-    @pytest.mark.parametrize("field", ["stage_position", "raster_position"])
+    @pytest.mark.parametrize("field", ["stage_position", "raster_position", "image"])
     def test_null_rejected_for_a_not_null_column(self, field):
         with pytest.raises(ValidationError):
             TileUpdate(**{field: None})
@@ -206,11 +206,22 @@ class TestTileUpdate:
     def test_omitted_fields_stay_unset(self):
         assert TileUpdate(focus_score=0.5).model_dump(exclude_unset=True) == {"focus_score": 0.5}
 
-    @pytest.mark.parametrize("image", [None, {"protocol": "s3", "bucket": "images", "key": "tile.tif"}])
-    def test_image_is_not_updatable(self, image):
-        """A tile's image changes only through the image routes, so an update that names it is refused."""
+    def test_image_can_be_updated(self):
+        image = _tile_image("tile.tif")
+        assert TileUpdate(image=image).model_dump(mode="json", exclude_unset=True) == {"image": image}
+
+    @pytest.mark.parametrize("key", ["tile.tif", "/tile.tif", "//tile.tif"])
+    def test_image_key_strips_leading_slash(self, key):
+        assert TileUpdate(image=_tile_image(key)).image.key == "tile.tif"
+
+    @pytest.mark.parametrize("key", ["", "/"])
+    def test_empty_image_key_rejected(self, key):
         with pytest.raises(ValidationError):
-            TileUpdate(image=image)
+            TileUpdate(image=_tile_image(key))
+
+    def test_invalid_image_is_rejected(self):
+        with pytest.raises(ValidationError):
+            TileUpdate(image={"bucket": "images", "key": "tile.tif"})
 
     @pytest.mark.parametrize(
         "field",
