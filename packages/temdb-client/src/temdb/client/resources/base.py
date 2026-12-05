@@ -61,10 +61,15 @@ class BaseResource:
         raise TEMdbClientError(f"more pages remain after {max_pages} pages")
 
     async def _page(
-        self, endpoint: str, model: type[T] | None, params: dict[str, Any], *, cursor, offset, limit
+        self, endpoint: str, model: type[T] | None, params: dict[str, Any], *, cursor, offset, limit, json=None
     ) -> Page:
+        """Fetch one page with GET, or with POST when json is given."""
         query = {**params, **without_none(cursor=cursor, offset=offset, limit=limit)}
-        body = PageBody[model or dict[str, Any]].model_validate(await self._get(endpoint, params=query))
+        if json is None:
+            response = await self._get(endpoint, params=query)
+        else:
+            response = await self._request("POST", endpoint, params=query, json=json)
+        body = PageBody[model or dict[str, Any]].model_validate(response)
         return Page(body.items, body.next_cursor, body.total)
 
     async def _list(
@@ -78,12 +83,15 @@ class BaseResource:
         limit: int | None,
         page_size: int = 100,
         max_pages: int = 10_000,
+        json: Any = None,
     ) -> list[T] | Page:
         """One page when cursor, offset or limit is given, otherwise every row."""
         if cursor is not None or offset is not None or limit is not None:
-            return await self._page(endpoint, model, params, cursor=cursor, offset=offset, limit=limit or page_size)
+            return await self._page(
+                endpoint, model, params, cursor=cursor, offset=offset, limit=limit or page_size, json=json
+            )
         pages = self._pages(
-            lambda cursor: self._page(endpoint, model, params, cursor=cursor, offset=None, limit=page_size),
+            lambda cursor: self._page(endpoint, model, params, cursor=cursor, offset=None, limit=page_size, json=json),
             max_pages=max_pages,
         )
         return [item async for page in pages for item in page.items]

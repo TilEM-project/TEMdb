@@ -35,15 +35,16 @@ def _tile(raster_index: int) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_get_tiles_passes_bbox_params():
+async def test_get_tiles_posts_tile_ids():
     request = AsyncMock()
     res = AcquisitionResource(request, API)
     request.return_value = {"items": [], "next_cursor": None, "total": 0}
 
-    await res.get_tiles("ACQ1", x_min=1.0, x_max=2.0, y_min=3.0, y_max=4.0, limit=10)
+    tile_ids = ["M_r000_c001"]
+    await res.get_tiles("ACQ1", x_min=1.0, x_max=2.0, y_min=3.0, y_max=4.0, tile_ids=tile_ids, limit=10)
 
-    assert request.await_args.args[0] == "GET"
-    assert request.await_args.args[1] == "acquisitions/ACQ1/tiles"
+    assert request.await_args.args[0] == "POST"
+    assert request.await_args.args[1] == "acquisitions/ACQ1/tiles/filtered"
     assert request.await_args.kwargs["params"] == {
         "limit": 10,
         "x_min": 1.0,
@@ -51,10 +52,11 @@ async def test_get_tiles_passes_bbox_params():
         "y_min": 3.0,
         "y_max": 4.0,
     }
+    assert request.await_args.kwargs["json"] == tile_ids
 
 
 @pytest.mark.asyncio
-async def test_get_all_tiles_forwards_bbox_params():
+async def test_get_all_tiles_sends_bounds_and_tile_ids():
     request = AsyncMock()
     res = AcquisitionResource(request, API)
     request.side_effect = [
@@ -62,7 +64,8 @@ async def test_get_all_tiles_forwards_bbox_params():
         {"items": [_tile(1)], "next_cursor": None, "total": 2},
     ]
 
-    await res.get_all_tiles("ACQ1", page_limit=1, x_min=10.0, x_max=20.0)
+    tile_ids = ["M_r000_c000", "M_r000_c001"]
+    await res.get_all_tiles("ACQ1", page_limit=1, x_min=10.0, x_max=20.0, tile_ids=tile_ids)
 
     first_call = request.await_args_list[0]
     second_call = request.await_args_list[1]
@@ -70,6 +73,8 @@ async def test_get_all_tiles_forwards_bbox_params():
     assert first_call.kwargs["params"]["x_max"] == 20.0
     assert second_call.kwargs["params"]["x_min"] == 10.0
     assert second_call.kwargs["params"]["x_max"] == 20.0
+    assert first_call.kwargs["json"] == tile_ids
+    assert second_call.kwargs["json"] == tile_ids
 
 
 @pytest.mark.asyncio
@@ -93,6 +98,30 @@ async def test_get_all_tiles_returns_requested_fields():
 
     assert request.await_args.kwargs["params"]["fields"] == ["tile_id"]
     assert tiles == [{"tile_id": "M_r000_c000"}]
+
+
+@pytest.mark.asyncio
+async def test_get_tiles_without_tile_ids_uses_get():
+    request = AsyncMock()
+    res = AcquisitionResource(request, API)
+    request.return_value = {"items": [], "next_cursor": None, "total": 0}
+
+    await res.get_tiles("ACQ1", x_min=1.0, limit=10)
+
+    assert request.await_args.args[:2] == ("GET", "acquisitions/ACQ1/tiles")
+    assert "json" not in request.await_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_get_tiles_posts_empty_tile_ids():
+    request = AsyncMock()
+    res = AcquisitionResource(request, API)
+    request.return_value = {"items": [], "next_cursor": None, "total": 0}
+
+    assert await res.get_tiles("ACQ1", tile_ids=[]) == []
+
+    assert request.await_args.args[:2] == ("POST", "acquisitions/ACQ1/tiles/filtered")
+    assert request.await_args.kwargs["json"] == []
 
 
 @pytest.mark.asyncio

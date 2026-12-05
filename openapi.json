@@ -10053,6 +10053,240 @@
         ]
       }
     },
+    "/api/v2/acquisitions/{acquisition_id}/tiles/filtered": {
+      "post": {
+        "description": "Retrieve an acquisition's tiles by ID in (row, col, retake) order.",
+        "operationId": "get_tiles_from_acquisition_filtered_api_v2_acquisitions__acquisition_id__tiles_filtered_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "acquisition_id",
+            "required": true,
+            "schema": {
+              "title": "Acquisition Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fields"
+            }
+          },
+          {
+            "description": "The min X axis stage coordinate value in nanometers",
+            "in": "query",
+            "name": "x_min",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The min X axis stage coordinate value in nanometers",
+              "title": "X Min"
+            }
+          },
+          {
+            "description": "The max X axis stage coordinate value in nanometers",
+            "in": "query",
+            "name": "x_max",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The max X axis stage coordinate value in nanometers",
+              "title": "X Max"
+            }
+          },
+          {
+            "description": "The min Y axis stage coordinate value in nanometers",
+            "in": "query",
+            "name": "y_min",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The min Y axis stage coordinate value in nanometers",
+              "title": "Y Min"
+            }
+          },
+          {
+            "description": "The max Y axis stage coordinate value in nanometers",
+            "in": "query",
+            "name": "y_max",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The max Y axis stage coordinate value in nanometers",
+              "title": "Y Max"
+            }
+          },
+          {
+            "description": "next_cursor of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor of the previous page",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Rows to skip, for jumping to a page; pages can shift by a row if rows are added or deleted between requests. Continue with next_cursor to avoid that.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Rows to skip, for jumping to a page; pages can shift by a row if rows are added or deleted between requests. Continue with next_cursor to avoid that.",
+              "title": "Offset"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Tile IDs to list. Unknown IDs are ignored. Omit to list all tiles.",
+                "title": "Tile Ids"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_dict_str__Any__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tiles From Acquisition Filtered",
+        "tags": [
+          "Acquisitions"
+        ]
+      }
+    },
     "/api/v2/acquisitions/{acquisition_id}/tiles/images": {
       "delete": {
         "description": "Delete the images associated with specific tiles in an acquisition.\n\nThe tile_id list is optional; if omitted, all tiles in the acquisition are deleted.",
