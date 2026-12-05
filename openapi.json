@@ -10055,7 +10055,7 @@
     },
     "/api/v2/acquisitions/{acquisition_id}/tiles/filtered": {
       "post": {
-        "description": "Retrieve an acquisition's tiles, every retake included, in (row, col, retake) order.",
+        "description": "Retrieve an acquisition's tiles by ID in (row, col, retake) order.",
         "operationId": "get_tiles_from_acquisition_filtered_api_v2_acquisitions__acquisition_id__tiles_filtered_post",
         "parameters": [
           {
@@ -10223,7 +10223,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "A list of tile IDs to filter by, or None for all tiles",
+                "description": "Tile IDs to list. Unknown IDs are ignored. Omit to list all tiles.",
                 "title": "Tile Ids"
               }
             }

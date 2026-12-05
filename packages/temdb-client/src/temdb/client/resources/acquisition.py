@@ -21,9 +21,6 @@ from temdb.models import (
     TileResponse,
     TileUpdate,
 )
-from temdb.models import (
-    Page as PageBody,
-)
 
 from .base import BaseResource, Page, accepts_keywords, without_none
 from .image import BufferedImageWriter, ImageReader, ImageWriter, image_request, open_image, put_image
@@ -133,23 +130,14 @@ class AcquisitionResource(BaseResource):
         y_max: float | None = None,
         tile_ids: builtins.list[str] | None = None,
     ) -> builtins.list[TileResponse] | builtins.list[dict[str, Any]] | Page:
-        """An acquisition's tiles in (row, col, retake) order; with fields, each item holds only those fields."""
-        endpoint = f"acquisitions/{acquisition_id}/tiles/filtered"
+        """Return an acquisition's tiles in (row, col, retake) order.
+
+        Pass tile_ids to get only those tiles, and fields to get only those fields.
+        """
+        endpoint = f"acquisitions/{acquisition_id}/tiles" + ("" if tile_ids is None else "/filtered")
         params = without_none(fields=fields, x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
         model = None if fields else TileResponse
-
-        async def fetch_page(cursor: str | None, offset: int | None, limit: int | None) -> Page:
-            query = {**params, **without_none(cursor=cursor, offset=offset, limit=limit)}
-            body = PageBody[model or dict[str, Any]].model_validate(
-                await self._request("POST", endpoint, params=query, json=tile_ids)
-            )
-            return Page(body.items, body.next_cursor, body.total)
-
-        if cursor is not None or offset is not None or limit is not None:
-            return await fetch_page(cursor, offset, limit or 100)
-
-        pages = self._pages(lambda cursor: fetch_page(cursor, None, 100))
-        return [tile async for page in pages for tile in page.items]
+        return await self._list(endpoint, model, params, cursor=cursor, offset=offset, limit=limit, json=tile_ids)
 
     async def get_tile(self, acquisition_id: str, tile_id: str) -> TileResponse:
         """Get a specific tile by ID within an acquisition."""

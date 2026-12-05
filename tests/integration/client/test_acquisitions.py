@@ -215,8 +215,17 @@ async def test_list_with_full_metadata_filters_by_substrate(client, records):
 
 async def test_get_all_tiles_requests_each_page_once(client, transport, records):
     await records.tiles()
-    tiles_request = ("POST", "/api/v2/acquisitions/A1/tiles/filtered")
+    tiles_request = ("GET", "/api/v2/acquisitions/A1/tiles")
     for page_limit, pages in ((100, 1), (3, 4)):
         before = transport.requests.count(tiles_request)
         await client.acquisition.get_all_tiles("A1", page_limit=page_limit)
         assert transport.requests.count(tiles_request) - before == pages
+
+
+async def test_get_all_tiles_by_id(client, records):
+    await records.tiles()
+    tile_ids = [tile.tile_id for tile in await client.acquisition.get_all_tiles("A1")][::2]
+
+    tiles = await client.acquisition.get_all_tiles("A1", page_limit=2, tile_ids=tile_ids + ["A1_r999_c999"])
+
+    assert [tile.tile_id for tile in tiles] == tile_ids

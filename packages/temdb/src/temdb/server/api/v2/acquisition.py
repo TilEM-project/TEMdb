@@ -3,6 +3,7 @@ import logging
 import math
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -593,95 +594,99 @@ async def add_tiles_to_acquisition(
     }
 
 
+@dataclass
+class StageBounds:
+    """Stage coordinate bounds for listing tiles."""
+
+    x_min: float | None = Query(
+        None, allow_inf_nan=False, description="The min X axis stage coordinate value in nanometers"
+    )
+    x_max: float | None = Query(
+        None, allow_inf_nan=False, description="The max X axis stage coordinate value in nanometers"
+    )
+    y_min: float | None = Query(
+        None, allow_inf_nan=False, description="The min Y axis stage coordinate value in nanometers"
+    )
+    y_max: float | None = Query(
+        None, allow_inf_nan=False, description="The max Y axis stage coordinate value in nanometers"
+    )
+
+    def __post_init__(self):
+        if self.x_min is not None and self.x_max is not None and self.x_min > self.x_max:
+            raise HTTPException(422, "Invalid bounding box: x_min must be <= x_max")
+        if self.y_min is not None and self.y_max is not None and self.y_min > self.y_max:
+            raise HTTPException(422, "Invalid bounding box: y_min must be <= y_max")
+
+    def where(self) -> list:
+        """Return WHERE clauses that keep only tiles inside the bounds."""
+        conditions = []
+        if self.x_min is not None:
+            conditions.append(TileSQLModel.stage_x_nm >= self.x_min)
+        if self.x_max is not None:
+            conditions.append(TileSQLModel.stage_x_nm <= self.x_max)
+        if self.y_min is not None:
+            conditions.append(TileSQLModel.stage_y_nm >= self.y_min)
+        if self.y_max is not None:
+            conditions.append(TileSQLModel.stage_y_nm <= self.y_max)
+        return conditions
+
+
 @acquisition_api.get("/acquisitions/{acquisition_id}/tiles", response_model=Page[dict[str, Any]])
 async def get_tiles_from_acquisition(
     acquisition_id: str,
+    bounds: StageBounds = Depends(StageBounds),
     at: Position = Depends(Position),
     limit: int = Query(100, ge=1, le=1000),
     fields: list[str] | None = Query(None),
-    x_min: float | None = Query(
-        None, allow_inf_nan=False, description="The min X axis stage coordinate value in nanometers"
-    ),
-    x_max: float | None = Query(
-        None, allow_inf_nan=False, description="The max X axis stage coordinate value in nanometers"
-    ),
-    y_min: float | None = Query(
-        None, allow_inf_nan=False, description="The min Y axis stage coordinate value in nanometers"
-    ),
-    y_max: float | None = Query(
-        None, allow_inf_nan=False, description="The max Y axis stage coordinate value in nanometers"
-    ),
     session: AsyncSession = Depends(get_async_session),
 ):
     """Retrieve an acquisition's tiles, every retake included, in (row, col, retake) order."""
-    return await get_tiles_from_acquisition_filtered(
-        acquisition_id=acquisition_id,
-        at=at,
-        limit=limit,
-        fields=fields,
-        x_min=x_min,
-        x_max=x_max,
-        y_min=y_min,
-        y_max=y_max,
-        tile_ids=None,
-        session=session,
-    )
+    return await list_tiles(session, acquisition_id, at, limit, fields, bounds, None)
 
 
 @acquisition_api.post("/acquisitions/{acquisition_id}/tiles/filtered", response_model=Page[dict[str, Any]])
 async def get_tiles_from_acquisition_filtered(
     acquisition_id: str,
+    bounds: StageBounds = Depends(StageBounds),
     at: Position = Depends(Position),
     limit: int = Query(100, ge=1, le=1000),
     fields: list[str] | None = Query(None),
-    x_min: float | None = Query(
-        None, allow_inf_nan=False, description="The min X axis stage coordinate value in nanometers"
+    tile_ids: list[str] | None = Body(
+        None, description="Tile IDs to list. Unknown IDs are ignored. Omit to list all tiles."
     ),
-    x_max: float | None = Query(
-        None, allow_inf_nan=False, description="The max X axis stage coordinate value in nanometers"
-    ),
-    y_min: float | None = Query(
-        None, allow_inf_nan=False, description="The min Y axis stage coordinate value in nanometers"
-    ),
-    y_max: float | None = Query(
-        None, allow_inf_nan=False, description="The max Y axis stage coordinate value in nanometers"
-    ),
-    tile_ids: list[str] | None = Body(None, description="A list of tile IDs to filter by, or None for all tiles"),
     session: AsyncSession = Depends(get_async_session),
 ):
-    """Retrieve an acquisition's tiles, every retake included, in (row, col, retake) order."""
+    """Retrieve an acquisition's tiles by ID in (row, col, retake) order."""
+    return await list_tiles(session, acquisition_id, at, limit, fields, bounds, tile_ids)
+
+
+async def list_tiles(
+    session: AsyncSession,
+    acquisition_id: str,
+    at: Position,
+    limit: int,
+    fields: list[str] | None,
+    bounds: StageBounds,
+    tile_ids: list[str] | None,
+) -> dict[str, Any]:
+    """Return one page of an acquisition's tiles."""
     acquisition = await session.scalars(
         select(AcquisitionSQLModel).where(AcquisitionSQLModel.acquisition_id == acquisition_id)
     )
     acq_obj = acquisition.first()
     if acq_obj is None:
         raise HTTPException(404, f"Acquisition ID '{acquisition_id}' not found")
-    if x_min is not None and x_max is not None and x_min > x_max:
-        raise HTTPException(422, "Invalid bounding box: x_min must be <= x_max")
-    if y_min is not None and y_max is not None and y_min > y_max:
-        raise HTTPException(422, "Invalid bounding box: y_min must be <= y_max")
     if acq_obj.dataset_id is None:
         return {"items": [], "next_cursor": None, "total": 0}
-    bbox = []
-    if x_min is not None:
-        bbox.append(TileSQLModel.stage_x_nm >= x_min)
-    if x_max is not None:
-        bbox.append(TileSQLModel.stage_x_nm <= x_max)
-    if y_min is not None:
-        bbox.append(TileSQLModel.stage_y_nm >= y_min)
-    if y_max is not None:
-        bbox.append(TileSQLModel.stage_y_nm <= y_max)
-    tile_id_filter = []
-    if tile_ids is not None:
-        tile_id_filter = _where_tiles(acq_obj, tile_ids)
-    query = select(TileSQLModel).where(
+    where = [
         TileSQLModel.dataset_id == acq_obj.dataset_id,
         TileSQLModel.run_id == acq_obj.run_id,
-        *bbox,
-        *tile_id_filter,
-    )
+        *bounds.where(),
+    ]
+    if tile_ids is not None:
+        where += _where_tiles(acq_obj, tile_ids)
     key = [TileSQLModel.row, TileSQLModel.col, TileSQLModel.retake]
-    result = await page(session, query, key=key, at=at, limit=limit)
+    result = await page(session, select(TileSQLModel).where(*where), key=key, at=at, limit=limit)
     payloads = [_tile_payload(tile, acq_obj) for tile in result["items"]]
     if fields:
         trimmed = []
