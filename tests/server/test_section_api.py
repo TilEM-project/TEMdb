@@ -337,6 +337,50 @@ async def test_update_section(async_client: AsyncClient, test_cutting_session, t
     assert response_data["run_parameters"]["cut_cycle"] == 0.6
 
 
+def section_image(key: str) -> dict[str, str]:
+    return {"protocol": "s3", "server": "http://localhost:9000", "bucket": "images", "key": key}
+
+
+async def test_section_patch_clears_one_image(async_client: AsyncClient, test_section):
+    path = f"/api/v2/sections/{test_section.section_id}"
+    images = {"qc_image": section_image("qc.png"), "post_dropoff_image": section_image("dropoff.png")}
+    assert (await async_client.patch(path, json={"optical_images": images})).status_code == 200
+
+    response = await async_client.patch(path, json={"optical_images": {"qc_image": None}})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["optical_images"] == {
+        "post_pickup_image": None,
+        "post_dropoff_image": section_image("dropoff.png"),
+        "qc_image": None,
+    }
+
+
+@pytest.mark.parametrize("cleared", [None, {"qc_image": None}])
+async def test_section_patch_clears_all_images(async_client: AsyncClient, test_section, cleared):
+    path = f"/api/v2/sections/{test_section.section_id}"
+    assert (
+        await async_client.patch(path, json={"optical_images": {"qc_image": section_image("qc.png")}})
+    ).status_code == 200
+
+    response = await async_client.patch(path, json={"optical_images": cleared})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["optical_images"] is None
+
+
+async def test_section_patch_changes_image(async_client: AsyncClient, test_section):
+    path = f"/api/v2/sections/{test_section.section_id}"
+    assert (
+        await async_client.patch(path, json={"optical_images": {"qc_image": section_image("qc.png")}})
+    ).status_code == 200
+
+    response = await async_client.patch(path, json={"optical_images": {"qc_image": section_image("moved/qc.png")}})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["optical_images"]["qc_image"] == section_image("moved/qc.png")
+
+
 @pytest.mark.asyncio
 async def test_delete_section(async_client: AsyncClient, test_cutting_session, test_substrate):
     """Test deleting a section successfully (when it has no dependencies like ROIs)."""

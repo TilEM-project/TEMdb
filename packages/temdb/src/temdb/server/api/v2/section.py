@@ -31,7 +31,7 @@ from temdb.server.sqlmodels import (
     SubstrateSQLModel,
 )
 
-from ..utils import check_image_update, drop_null_keys, error_responses, merge_extra
+from ..utils import drop_null_keys, error_responses, merge_extra
 
 section_api = APIRouter(
     tags=["Sections"],
@@ -202,16 +202,17 @@ async def _section_for_update(session: AsyncSession, section_id: str) -> Section
     return section_obj
 
 
-def _images_after_update(section_obj: SectionSQLModel, sent: dict | None) -> dict:
-    """The section's images with an update's images added, refusing one that clears or replaces a stored image."""
-    owner = f"section '{section_obj.section_id}'"
+def _images_after_update(section_obj: SectionSQLModel, sent: dict | None) -> dict | None:
+    """Return the section's images with the sent images merged in. A null image clears that field."""
     if sent is None:
-        check_image_update(section_obj.optical_images, None, owner)
+        return None
     images = dict(section_obj.optical_images or {})
     for name, image in jsonable_encoder(sent).items():
-        check_image_update(images.get(name), image, f"{name} of {owner}")
-        images[name] = image
-    return images
+        if image is None:
+            images.pop(name, None)
+        else:
+            images[name] = image
+    return images or None
 
 
 def _section_row(data: SectionCreate, cut_session: CuttingSessionSQLModel) -> SectionSQLModel:

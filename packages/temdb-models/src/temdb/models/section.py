@@ -113,6 +113,9 @@ class SectionUpdate(SectionBase):
     """Schema for updating a section."""
 
     timestamp: datetime = Field(None, description="Timestamp of section creation/cutting")
+    optical_images: SectionImages | None = Field(
+        None, description="Optical images. Null clears a field and keeps the file in storage."
+    )
 
     @model_validator(mode="before")
     @classmethod

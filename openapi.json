@@ -5974,7 +5974,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optical images collected before imaging"
+            "description": "Optical images. Null clears a field and keeps the file in storage."
           },
           "position": {
             "anyOf": [
@@ -7508,6 +7508,17 @@
             ],
             "description": "Focus score of the tile",
             "title": "Focus Score"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileObject"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tile image. Null clears the field and keeps the file in storage."
           },
           "matcher": {
             "anyOf": [
