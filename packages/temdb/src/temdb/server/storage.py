@@ -45,31 +45,10 @@ class S3StorageClient(StorageClient):
     def close(self) -> None:
         self._client.close()
 
-    def _fix_hash(self, storage_location: FileObject) -> None:
-        logger.info("Attempting to add SHA256 hash for %s/%s", storage_location.bucket, storage_location.key)
+    def head(self, storage_location: FileObject) -> dict:
+        """Return the object's metadata, including its checksum."""
         try:
-            head = self._client.head_object(Bucket=storage_location.bucket, Key=storage_location.key)
-        except (ClientError, BotoCoreError) as e:
-            logger.error("Failed to retrieve object metadata from S3: %s", e)
-            raise HTTPException(
-                status_code=500,
-                detail="Failed to retrieve object metadata from S3",
-            )
-        try:
-            self._client.copy_object(
-                Bucket=storage_location.bucket,
-                Key=storage_location.key,
-                CopySource={"Bucket": storage_location.bucket, "Key": storage_location.key},
-                ChecksumAlgorithm="SHA256",
-                MetadataDirective="REPLACE",
-                Metadata=head.get("Metadata", {}),
-            )
-        except (ClientError, BotoCoreError) as e:
-            logger.error("Failed to fix object hash in S3: %s", e)
-
-    def _get_hash(self, storage_location: FileObject, try_fix_hash=True) -> str:
-        try:
-            metadata = self._client.head_object(
+            return self._client.head_object(
                 Bucket=storage_location.bucket, Key=storage_location.key, ChecksumMode="ENABLED"
             )
         except (ClientError, BotoCoreError) as e:
@@ -81,38 +60,48 @@ class S3StorageClient(StorageClient):
                 status_code=500,
                 detail="Failed to retrieve object hash from S3",
             )
-        hash = metadata.get("ChecksumSHA256")
-        if not hash:
-            logger.warning(
-                "ChecksumSHA256 not found in S3 object metadata for %s/%s",
-                storage_location.bucket,
-                storage_location.key,
-            )
-            if try_fix_hash:
-                self._fix_hash(storage_location)
-                return self._get_hash(storage_location, try_fix_hash=False)
+
+    def sha256(self, storage_location: FileObject) -> str:
+        """Return the object's SHA-256 checksum, adding one in storage if it has none."""
+        head = self.head(storage_location)
+        hash = head.get("ChecksumSHA256")
+        if hash and "-" not in hash:
+            return hash
+        copy_limit = 5 * 1024**3  # 5 GiB limit for adding a checksum in S3
+        if head["ContentLength"] > copy_limit:
             raise HTTPException(
                 status_code=409,
-                detail="The stored image has no SHA-256 checksum; it was not uploaded through TEMdb",
+                detail="The stored image has no SHA-256 checksum, and storage cannot add one to a file over 5 GiB",
             )
-        if "-" in hash:
-            logger.warning(
-                "SHA256 checksum for %s/%s is a multipart checksum",
-                storage_location.bucket,
-                storage_location.key,
+        kept = {
+            name: head[name]
+            for name in ("ContentType", "CacheControl", "ContentDisposition", "ContentEncoding", "ContentLanguage")
+            if name in head
+        }
+        if "StorageClass" in head:
+            kept["StorageClass"] = head["StorageClass"]
+        logger.info("Adding a SHA-256 checksum to %s/%s", storage_location.bucket, storage_location.key)
+        try:
+            self._client.copy_object(
+                Bucket=storage_location.bucket,
+                Key=storage_location.key,
+                CopySource={"Bucket": storage_location.bucket, "Key": storage_location.key},
+                ChecksumAlgorithm="SHA256",
+                MetadataDirective="REPLACE",
+                Metadata=head.get("Metadata", {}),
+                **kept,
             )
-            if try_fix_hash:
-                self._fix_hash(storage_location)
-                return self._get_hash(storage_location, try_fix_hash=False)
-            raise HTTPException(
-                status_code=409,
-                detail="The stored image has a multipart SHA-256 checksum; it was not uploaded through TEMdb",
-            )
+        except (ClientError, BotoCoreError) as e:
+            logger.error("Failed to add a checksum in S3: %s", e)
+            raise HTTPException(status_code=500, detail="Failed to add a checksum in S3")
+        hash = self.head(storage_location).get("ChecksumSHA256")
+        if not hash or "-" in hash:
+            raise HTTPException(status_code=500, detail="Storage did not record a SHA-256 checksum")
         return hash
 
     def get_url(self, storage_location: FileObject, expiration: int | None = None) -> FileObjectResponse:
         expiration = expiration or 3600
-        hash = self._get_hash(storage_location)
+        hash = self.sha256(storage_location)
         try:
             presigned_url = self._client.generate_presigned_url(
                 "get_object",

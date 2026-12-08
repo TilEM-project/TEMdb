@@ -1,7 +1,7 @@
 import base64
 import hashlib
-import io
 import os
+from contextlib import closing
 from unittest.mock import ANY, Mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -180,21 +180,24 @@ def test_finalize_normalizes_key_without_changing_expiration(key):
     assert request.expiration == 600
 
 
-@pytest.mark.parametrize("metadata", [{}, {"ChecksumSHA256": ""}])
-async def test_get_url_rejects_missing_checksum(storage_client_manager, s3, location, metadata):
-    s3[0].head_object.return_value = metadata
-    with pytest.raises(HTTPException, match="has no SHA-256 checksum") as refused:
-        await storage_client_manager.get_url(location)
-    assert refused.value.status_code == 409
+@pytest.mark.parametrize("checksum", [None, "", "abc-2"])
+async def test_get_url_adds_missing_checksum(storage_client_manager, s3, location, checksum):
+    s3[0].head_object.side_effect = [{"ContentLength": 10, "ChecksumSHA256": checksum}, {"ChecksumSHA256": "added"}]
+
+    assert (await storage_client_manager.get_url(location)).hash == "added"
+
+    s3[0].copy_object.assert_called_once()
 
 
 @pytest.mark.parametrize("multipart", [False, True], ids=["no-sha256", "multipart"])
-async def test_get_url_for_external_s3_object(storage_client_manager, minio_s3, multipart):
-    contents = b"a" * (5 * 1024 * 1024) + b"last part" if multipart else b"external image"
+async def test_get_url_for_external_object(storage_client_manager, minio_s3, multipart):
+    part_size = 5 * 1024 * 1024
+    contents = b"a" * part_size + b"last part" if multipart else b"external image"
     bucket = minio_s3["bucket"]
     key = "external-image.tif"
     location = FileObject(protocol="s3", server=minio_s3["server"], bucket=bucket, key=key)
     expected_hash = base64.b64encode(hashlib.sha256(contents).digest()).decode("ascii")
+    properties = {"ContentType": "image/tiff", "CacheControl": "max-age=60", "Metadata": {"source": "ceph"}}
 
     s3 = boto3.client(
         "s3",
@@ -204,11 +207,13 @@ async def test_get_url_for_external_s3_object(storage_client_manager, minio_s3, 
         region_name=os.environ["AWS_DEFAULT_REGION"],
         config=Config(signature_version="s3v4"),
     )
-    try:
+    with closing(s3):
         if multipart:
-            upload_id = s3.create_multipart_upload(Bucket=bucket, Key=key, ChecksumAlgorithm="SHA256")["UploadId"]
+            upload_id = s3.create_multipart_upload(Bucket=bucket, Key=key, ChecksumAlgorithm="SHA256", **properties)[
+                "UploadId"
+            ]
             parts = []
-            for number, data in enumerate((contents[: 5 * 1024 * 1024], contents[5 * 1024 * 1024 :]), 1):
+            for number, data in enumerate((contents[:part_size], contents[part_size:]), 1):
                 part = s3.upload_part(
                     Bucket=bucket,
                     Key=key,
@@ -220,22 +225,79 @@ async def test_get_url_for_external_s3_object(storage_client_manager, minio_s3, 
                 parts.append({"PartNumber": number, "ETag": part["ETag"], "ChecksumSHA256": part["ChecksumSHA256"]})
             s3.complete_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id, MultipartUpload={"Parts": parts})
         else:
-            minio_s3["client"].put_object(bucket, key, io.BytesIO(contents), len(contents))
-        metadata = s3.head_object(Bucket=bucket, Key=key, ChecksumMode="ENABLED")
-        if multipart:
-            assert metadata["ETag"].strip('"').endswith("-2")
-            assert metadata["ChecksumSHA256"] != expected_hash
-        else:
-            assert not metadata.get("ChecksumSHA256")
-    finally:
-        s3.close()
+            s3.put_object(Bucket=bucket, Key=key, Body=contents, **properties)
 
-    result = await storage_client_manager.get_url(location, expiration=300)
+        result = await storage_client_manager.get_url(location, expiration=300)
+
+        head = s3.head_object(Bucket=bucket, Key=key)
+        assert {name: head[name] for name in properties} == properties
 
     assert result.hash == expected_hash
     response = requests.get(result.url, timeout=30)
     assert response.status_code == 200
     assert response.content == contents
+
+
+async def test_get_url_skips_copy_for_an_object_with_a_checksum(storage_client_manager, s3, location):
+    assert (await storage_client_manager.get_url(location)).hash == "checksum"
+
+    s3[0].copy_object.assert_not_called()
+
+
+async def test_get_url_copy_keeps_object_properties(storage_client_manager, s3, location):
+    properties = {
+        "ContentType": "image/tiff",
+        "CacheControl": "max-age=60",
+        "ContentDisposition": "inline",
+        "ContentEncoding": "identity",
+        "ContentLanguage": "en",
+        "StorageClass": "STANDARD_IA",
+    }
+    s3[0].head_object.side_effect = [
+        {"ContentLength": 10, "Metadata": {"source": "ceph"}, "ETag": "etag", **properties},
+        {"ChecksumSHA256": "added"},
+    ]
+
+    assert (await storage_client_manager.get_url(location)).hash == "added"
+
+    s3[0].copy_object.assert_called_once_with(
+        Bucket="images",
+        Key="image.tif",
+        CopySource={"Bucket": "images", "Key": "image.tif"},
+        ChecksumAlgorithm="SHA256",
+        MetadataDirective="REPLACE",
+        Metadata={"source": "ceph"},
+        **properties,
+    )
+
+
+async def test_get_url_refuses_copy_over_5_gib(storage_client_manager, s3, location):
+    s3[0].head_object.return_value = {"ContentLength": 5 * 1024**3 + 1}
+
+    with pytest.raises(HTTPException, match="over 5 GiB") as refused:
+        await storage_client_manager.get_url(location)
+
+    assert refused.value.status_code == 409
+    s3[0].copy_object.assert_not_called()
+
+
+async def test_get_url_reports_copy_failure(storage_client_manager, s3, location):
+    s3[0].head_object.return_value = {"ContentLength": 10}
+    s3[0].copy_object.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "CopyObject")
+
+    with pytest.raises(HTTPException, match="Failed to add a checksum") as refused:
+        await storage_client_manager.get_url(location)
+
+    assert refused.value.status_code == 500
+
+
+async def test_get_url_reports_unrecorded_checksum(storage_client_manager, s3, location):
+    s3[0].head_object.side_effect = [{"ContentLength": 10}, {}]
+
+    with pytest.raises(HTTPException, match="did not record") as refused:
+        await storage_client_manager.get_url(location)
+
+    assert refused.value.status_code == 500
 
 
 @pytest.mark.parametrize("code", ["404", "NoSuchKey"])

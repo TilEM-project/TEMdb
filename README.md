@@ -168,7 +168,8 @@ computes the checksum, and uploads only when the context exits successfully.
 **Warning: this is inefficient for large images.** It keeps the entire image in memory and adds a full hashing
 pass before upload. Supply a known `hash` to avoid buffering, or use `put_image()` on an existing file to limit
 memory use. `put_image_url()` still requires a hash because it has no image content to compute one from.
-Existing S3 objects need a stored SHA-256 checksum to be downloaded through these endpoints.
+An S3 object stored without a SHA-256 checksum gets one the first time a download URL is requested. The server
+copies the object in place, so it needs write access to the bucket. Objects over 5 GiB cannot be copied this way.
 
 ### temdb (`packages/temdb/`)
 
