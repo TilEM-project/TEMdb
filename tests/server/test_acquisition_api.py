@@ -640,6 +640,62 @@ async def test_get_tiles_from_acquisition_bbox_filter(async_client: AsyncClient,
     assert returned_ids == {tile_specs[1][0], tile_specs[2][0]}
 
 
+async def test_tile_filter_by_id(async_client, test_acquisition):
+    acquisition_id = test_acquisition.acquisition_id
+    tile_ids = await _seed_image_tiles(async_client, acquisition_id, 3)
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles/filtered"
+
+    response = await async_client.post(tiles, json=[tile_ids[2], tile_ids[0], "not-a-tile", "OTHER_r000_c000"])
+
+    assert response.status_code == 200, response.text
+    assert [tile["tile_id"] for tile in response.json()["items"]] == [tile_ids[0], tile_ids[2]]
+
+
+async def test_tile_filter_with_bounds(async_client, test_acquisition):
+    acquisition_id = test_acquisition.acquisition_id
+    tile_ids = await _seed_image_tiles(async_client, acquisition_id, 3)
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles/filtered"
+
+    response = await async_client.post(tiles, params={"x_min": 1}, json=tile_ids[:2])
+
+    assert response.status_code == 200, response.text
+    assert [tile["tile_id"] for tile in response.json()["items"]] == [tile_ids[1]]
+
+
+async def test_tile_filter_pages(async_client, test_acquisition):
+    acquisition_id = test_acquisition.acquisition_id
+    tile_ids = await _seed_image_tiles(async_client, acquisition_id, 3)
+    tiles = f"/api/v2/acquisitions/{acquisition_id}/tiles/filtered"
+
+    first = (await async_client.post(tiles, params={"limit": 1}, json=tile_ids[1:])).json()
+    second = (
+        await async_client.post(tiles, params={"limit": 1, "cursor": first["next_cursor"]}, json=tile_ids[1:])
+    ).json()
+
+    assert [tile["tile_id"] for tile in first["items"] + second["items"]] == tile_ids[1:]
+    assert second["next_cursor"] is None
+
+
+async def test_tile_filter_empty_list(async_client, test_acquisition):
+    acquisition_id = test_acquisition.acquisition_id
+    await _seed_image_tiles(async_client, acquisition_id, 1)
+
+    response = await async_client.post(f"/api/v2/acquisitions/{acquisition_id}/tiles/filtered", json=[])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+async def test_tile_filter_no_body(async_client, test_acquisition):
+    acquisition_id = test_acquisition.acquisition_id
+    tile_ids = await _seed_image_tiles(async_client, acquisition_id, 2)
+
+    response = await async_client.post(f"/api/v2/acquisitions/{acquisition_id}/tiles/filtered")
+
+    assert response.status_code == 200, response.text
+    assert [tile["tile_id"] for tile in response.json()["items"]] == tile_ids
+
+
 @pytest.mark.asyncio
 async def test_get_tiles_from_acquisition_bbox_invalid_range_returns_422(async_client: AsyncClient, test_acquisition):
     acq_id = test_acquisition.acquisition_id
