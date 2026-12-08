@@ -342,7 +342,7 @@ await client.section.update(section.section_id, condition="ok", position=None)  
 ```
 
 - **Create**: both leave the field empty.
-- **Update**: leaving a field out keeps it, and `None` clears it. A section's `optical_images` are the exception: delete a stored image through its image route.
+- **Update**: leaving a field out keeps it, and `None` clears it. Clearing an image field keeps the file in storage.
 - `{}` and `[]` are values, not empty fields.
 
 In SQL, find empty fields with `IS NULL`.

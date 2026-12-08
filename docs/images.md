@@ -52,8 +52,7 @@ key prefix:
 await client.section.put_image(section_id, SectionImage.QC, image, key="001134/00113400_qc.jpeg")
 ```
 
-To replace a stored image, delete it first. Uploading to a different location, or changing or clearing an image
-through a section update, is refused so that no file is left behind in storage.
+To upload a new file for a stored image, delete the image first. An upload to a different location is refused.
 
 ### Downloading
 
@@ -77,6 +76,17 @@ await client.section.delete_image(section_id, SectionImage.QC)
 
 A section with stored images cannot be deleted until its images are.
 
+### Changing the image field
+
+An update can set, change or clear the image field without touching storage. Use it to point a record at a file
+written outside TEMdb, or to unlink a file without deleting it:
+
+```python
+await client.section.update(section_id, SectionUpdate(optical_images={"qc_image": None}))
+```
+
+The file stays in storage. Use `delete_image` to remove the file as well.
+
 ## Tile Images
 
 A tile holds one image. The tile methods take the acquisition and tile ids instead of a name:
@@ -87,6 +97,8 @@ with open("tile.tif", "rb") as image:
 
 image = await client.acquisition.get_image(acquisition_id, tile_id)
 ```
+
+A tile update can set, change or clear the image field in the same way.
 
 ## Credentials
 

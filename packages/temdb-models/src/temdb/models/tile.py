@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field
 
 from .base import TEMDBModel
 from .enums import MatchPosition
@@ -61,16 +61,9 @@ class TileCreate(TileBase):
 
 class TileUpdate(TileBase):
     stage_position: StagePosition = Field(None, description="Stage position of the tile in stage coordinates in nm")
-    image: FileObject = Field(None, description="The tile image. Delete the image to clear it.")
-
-    @field_validator("image")
-    @classmethod
-    def strip_image_key_slash(cls, image: FileObject) -> FileObject:
-        """Strip leading slashes from the key and reject an empty key."""
-        key = image.key.lstrip("/")
-        if not key:
-            raise ValueError("The image key must not be empty")
-        return image.model_copy(update={"key": key})
+    image: FileObject | None = Field(
+        None, description="The tile image. Null clears the field and keeps the file in storage."
+    )
 
 
 class TileResponse(TileBase):

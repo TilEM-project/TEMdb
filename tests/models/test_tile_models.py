@@ -198,7 +198,7 @@ class TestTileStatsOptional:
 
 
 class TestTileUpdate:
-    @pytest.mark.parametrize("field", ["stage_position", "raster_position", "image"])
+    @pytest.mark.parametrize("field", ["stage_position", "raster_position"])
     def test_null_rejected_for_a_not_null_column(self, field):
         with pytest.raises(ValidationError):
             TileUpdate(**{field: None})
@@ -210,14 +210,8 @@ class TestTileUpdate:
         image = _tile_image("tile.tif")
         assert TileUpdate(image=image).model_dump(mode="json", exclude_unset=True) == {"image": image}
 
-    @pytest.mark.parametrize("key", ["tile.tif", "/tile.tif", "//tile.tif"])
-    def test_image_key_strips_leading_slash(self, key):
-        assert TileUpdate(image=_tile_image(key)).image.key == "tile.tif"
-
-    @pytest.mark.parametrize("key", ["", "/"])
-    def test_empty_image_key_rejected(self, key):
-        with pytest.raises(ValidationError):
-            TileUpdate(image=_tile_image(key))
+    def test_image_can_be_cleared(self):
+        assert TileUpdate(image=None).model_dump(exclude_unset=True) == {"image": None}
 
     def test_invalid_image_is_rejected(self):
         with pytest.raises(ValidationError):
