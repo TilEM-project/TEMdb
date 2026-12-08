@@ -45,8 +45,63 @@ class S3StorageClient(StorageClient):
     def close(self) -> None:
         self._client.close()
 
+    def head(self, storage_location: FileObject) -> dict:
+        """Return the object's metadata, including its checksum."""
+        try:
+            return self._client.head_object(
+                Bucket=storage_location.bucket, Key=storage_location.key, ChecksumMode="ENABLED"
+            )
+        except (ClientError, BotoCoreError) as e:
+            if isinstance(e, ClientError) and e.response["Error"]["Code"] in ("404", "NoSuchKey"):
+                logger.warning("No S3 object at %s/%s", storage_location.bucket, storage_location.key)
+                raise HTTPException(status_code=404, detail="The image is not in storage")
+            logger.error("Failed to retrieve object hash from S3: %s", e)
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to retrieve object hash from S3",
+            )
+
+    def sha256(self, storage_location: FileObject) -> str:
+        """Return the object's SHA-256 checksum, adding one in storage if it has none."""
+        head = self.head(storage_location)
+        hash = head.get("ChecksumSHA256")
+        if hash and "-" not in hash:
+            return hash
+        copy_limit = 5 * 1024**3  # 5 GiB limit for adding a checksum in S3
+        if head["ContentLength"] > copy_limit:
+            raise HTTPException(
+                status_code=409,
+                detail="The stored image has no SHA-256 checksum, and storage cannot add one to a file over 5 GiB",
+            )
+        kept = {
+            name: head[name]
+            for name in ("ContentType", "CacheControl", "ContentDisposition", "ContentEncoding", "ContentLanguage")
+            if name in head
+        }
+        if "StorageClass" in head:
+            kept["StorageClass"] = head["StorageClass"]
+        logger.info("Adding a SHA-256 checksum to %s/%s", storage_location.bucket, storage_location.key)
+        try:
+            self._client.copy_object(
+                Bucket=storage_location.bucket,
+                Key=storage_location.key,
+                CopySource={"Bucket": storage_location.bucket, "Key": storage_location.key},
+                ChecksumAlgorithm="SHA256",
+                MetadataDirective="REPLACE",
+                Metadata=head.get("Metadata", {}),
+                **kept,
+            )
+        except (ClientError, BotoCoreError) as e:
+            logger.error("Failed to add a checksum in S3: %s", e)
+            raise HTTPException(status_code=500, detail="Failed to add a checksum in S3")
+        hash = self.head(storage_location).get("ChecksumSHA256")
+        if not hash or "-" in hash:
+            raise HTTPException(status_code=500, detail="Storage did not record a SHA-256 checksum")
+        return hash
+
     def get_url(self, storage_location: FileObject, expiration: int | None = None) -> FileObjectResponse:
         expiration = expiration or 3600
+        hash = self.sha256(storage_location)
         try:
             presigned_url = self._client.generate_presigned_url(
                 "get_object",
@@ -61,30 +116,6 @@ class S3StorageClient(StorageClient):
             raise HTTPException(
                 status_code=500,
                 detail="Failed to generate presigned URL for GET",
-            )
-        try:
-            metadata = self._client.head_object(
-                Bucket=storage_location.bucket, Key=storage_location.key, ChecksumMode="ENABLED"
-            )
-        except (ClientError, BotoCoreError) as e:
-            if isinstance(e, ClientError) and e.response["Error"]["Code"] in ("404", "NoSuchKey"):
-                logger.warning("No S3 object at %s/%s", storage_location.bucket, storage_location.key)
-                raise HTTPException(status_code=404, detail="The image is not in storage")
-            logger.error("Failed to retrieve object hash from S3: %s", e)
-            raise HTTPException(
-                status_code=500,
-                detail="Failed to retrieve object hash from S3",
-            )
-        hash = metadata.get("ChecksumSHA256")
-        if not hash:
-            logger.warning(
-                "ChecksumSHA256 not found in S3 object metadata for %s/%s",
-                storage_location.bucket,
-                storage_location.key,
-            )
-            raise HTTPException(
-                status_code=409,
-                detail="The stored image has no SHA-256 checksum; it was not uploaded through TEMdb",
             )
         return FileObjectResponse(
             url=presigned_url,
